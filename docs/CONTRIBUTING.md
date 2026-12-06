@@ -165,7 +165,7 @@ Dig into the problem before proposing solutions. Use `/research` for anything th
 external context (SDK quirks, library contracts, API behaviour).
 
 - **Read the referenced code** — cards and plans cite specific files and line numbers; read
-  them, descriptions drift. The architecture map in the local `CLAUDE.md` is the fastest
+  them, descriptions drift. The architecture map in `docs/ARCHITECTURE.md` is the fastest
   orientation.
 - **Trace the call chain** — for bugs, how the problematic code gets invoked; for features,
   the existing system the feature plugs into.
