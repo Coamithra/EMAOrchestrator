@@ -165,7 +165,7 @@ Dig into the problem before proposing solutions. Use `/research` for anything th
 external context (SDK quirks, library contracts, API behaviour).
 
 - **Read the referenced code** — cards and plans cite specific files and line numbers; read
-  them, descriptions drift. The architecture map in the local `CLAUDE.md` is the fastest
+  them, descriptions drift. The architecture map in `docs/ARCHITECTURE.md` is the fastest
   orientation.
 - **Trace the call chain** — for bugs, how the problematic code gets invoked; for features,
   the existing system the feature plugs into.
@@ -200,8 +200,7 @@ external context (SDK quirks, library contracts, API behaviour).
   conventions, secrets handling, etc.).
 - **Comments**: default to none; add only when the *why* is non-obvious. Don't narrate what
   the code does; identifiers handle that. Match the surrounding code's density and idiom.
-- **Document new conventions** — update the local `CLAUDE.md` if the change introduces a new
-  convention, contract, knob, gotcha, or file-layout change. `CLAUDE.md` is the source of truth.
+- **Document what the change settled, where it belongs.** How a system works goes in the code (a comment that says why) or in the doc for that area under `docs/`; update it in the same commit so it matches the code. `CLAUDE.md` is read on every request by every agent, so it gets a new line only when an agent working on an unrelated task in this repo would get something wrong without it: a command, a rule every change must follow, a place where the code misleads. Nothing about one feature goes there, no file-by-file descriptions, and no history (card ids, dates, what it used to be). If you add a line, look for one it replaces.
 
 ---
 
