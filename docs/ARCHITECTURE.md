@@ -12,7 +12,7 @@ Per-module detail lives in two companion docs: [`main-process.md`](main-process.
 
 ### CLI Interaction Model (Spike #003)
 
-**Decision:** Use the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) for all CLI interaction. The SDK's `query()` returns an AsyncGenerator yielding typed `SDKMessage` objects. Permissions are handled via `canUseTool` callback; `AskUserQuestion` arrives as a tool-use event in the message stream. xterm.js renders a synthetic terminal fed by `stream_event` text deltas — no node-pty or real PTY needed.
+**Decision:** Use the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) for all CLI interaction. The SDK's `query()` returns an AsyncGenerator yielding typed `SDKMessage` objects. Permissions are handled via `canUseTool` callback; `AskUserQuestion` arrives as a tool-use event in the message stream. The renderer turns these events into blocks in a React chat terminal (see [`renderer.md`](renderer.md)) — no node-pty or real PTY needed.
 
 **Why not PTY?** Detecting permissions and step completion from ANSI-encoded Ink/React TUI output is fragile and breaks on Claude Code updates. The orchestrator needs structured events, not terminal scraping.
 
@@ -22,7 +22,9 @@ Per-module detail lives in two companion docs: [`main-process.md`](main-process.
 
 **Decision:** Use a single long-lived SDK session per agent. Each runbook step is sent as a new prompt within the same conversation — prior-step context is already in Claude's memory. No manual context injection, summarization, or sliding window needed. The SDK's built-in auto-compaction handles the edge case where context approaches the 1M token limit.
 
-**Why not inject context?** With 1M native context on Claude 4.6 (required model family) and SDK auto-compaction as a safety net, manually managing context is unnecessary complexity. A 29-step runbook fits comfortably (~670K tokens including prompts, outputs, and generation room).
+**Why not inject context?** With a 1M-token context window and SDK auto-compaction as a safety net, manually managing context is unnecessary complexity. A 29-step runbook fits comfortably (~670K tokens including prompts, outputs, and generation room).
+
+**Model:** The app sets no model. Agent sessions (`cli-driver.ts` passes `model` only if a caller sets `CliSessionOptions.model`, and none does), the smart approval service and the smart runbook parser all run on whatever model Claude Code picks when none is given (the user's Claude Code settings decide it). The strategy assumes that model has a 1M-token window; with a smaller one, auto-compaction becomes the main mechanism rather than a safety net.
 
 **Full decision doc:** `docs/spike-009-context-strategy.md`
 
@@ -34,7 +36,7 @@ Per-module detail lives in two companion docs: [`main-process.md`](main-process.
 - `src/renderer/` — React frontend (Vite-bundled)
 - `electron.vite.config.ts` — Vite config for main/preload/renderer
 - `electron-builder.yml` — Packaging configuration
-- `docs/` — Decision docs, spike write-ups, tracker files
+- `docs/` — Architecture and area docs, decision docs, spike write-ups, the runbook (`CONTRIBUTING.md`), and the tracker of any card in progress
 - `spikes/` — Proof-of-concept scripts from research spikes
 
 ## IPC Bridge (`src/shared/ipc.ts`)

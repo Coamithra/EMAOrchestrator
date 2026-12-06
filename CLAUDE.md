@@ -22,13 +22,13 @@ Verification gate: `npm run typecheck` + `npm run lint` + `npm run build` clean;
 Every Trello card follows the runbook in [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md): pick up → research → design → implement → verify → review & ship, no skipping phases. It is a copy of the owner's global runbook (`~/.claude/CONTRIBUTING.md`); where the two differ, the project copy wins. Create a tracker doc in `docs/` before starting.
 
 - Board: EMAOrchestrator (https://trello.com/b/MibMpIB8/emaorchestrator), id `69c42227`, remote `trello` backend. Lists: Backlog -> In Progress -> Done. Atomic pickup: `trello --board 69c42227 grab --from "Backlog" --to "In Progress"`.
-- Default branch: `main`. The root checkout lives in `main/`, and worktrees are sibling directories to `main/` (e.g. `../feat-xxx/`, `../fix-yyy/`), not under `.trees/`:
+- Default branch: `main`. The root checkout lives in `main/`, and each worktree is a sibling directory of `main/` named after its branch (`git worktree add ../<branch> -b <branch> main`). Branch names put a hyphen after the prefix (`feat-xxx`, `fix-yyy`), never a slash, so worktree folders stay flat; the app's own agents follow the same layout (`feat-<slug>` beside the repo, unless Settings sets a worktree base path):
 
 ```
 C:\Programming\EMAOrchestrator\
   main/          ← git repo root (main branch)
-  feat-xxx/      ← worktree for feature branch
-  fix-yyy/       ← worktree for bugfix branch
+  feat-xxx/      ← worktree for branch feat-xxx
+  fix-yyy/       ← worktree for branch fix-yyy
 ```
 
 - Keep `docs/CONTRIBUTING.md` even though it repeats the global runbook: it is this project's runbook, and it can be fed to the app as the runbook to drive (Settings, CONTRIBUTING.md Path). The app reads only the file its Settings point at.
