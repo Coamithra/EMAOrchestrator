@@ -1,6 +1,6 @@
 # Contributing: Tackling a Trello Card
 
-The generic, project-agnostic runbook for picking up and shipping a Trello card.
+This project's copy of the generic runbook for picking up and shipping a Trello card, with its tracker doc and worktree layout filled in.
 **It applies only when the project actually has a Trello board and a GitHub repo** —
 check the project's local `CLAUDE.md` for the specifics: board id, default branch
 (`main` vs `master`), Trello backend (remote `trello` vs `--backend local`), list
@@ -8,13 +8,12 @@ names, worktree layout + per-worktree bootstrap, and the verification gate. If t
 local `CLAUDE.md` shows no board / no repo, this runbook doesn't apply.
 
 Throughout, substitute the project's specifics from its `CLAUDE.md`:
+
 - `<branch>` → the project's default branch (`main` or `master`).
+- `<feature-branch>` → the card's own branch (`feat-<short-name>` etc., see Phase 1).
 - `trello ...` → add `--backend local` if the board is on the local backend.
 - `--board <id>` → the project's board id.
 - list names (`To Do` / `Doing` / `Done`) → the project's actual columns.
-
-(Per global prefs, commands may be `rtk`-prefixed; the `edit_unicode.py` helper still
-applies to any edit touching `→` / `—` / curly quotes.)
 
 ---
 
@@ -24,9 +23,9 @@ Not every change is a Trello card. For a quick fix or doc tweak that doesn't war
 the full runbook below, the default ship flow is **PR + auto self-merge**:
 
 ```
-git checkout -b <prefix>/<short-name>             # off the default branch
+git checkout -b <feature-branch>                  # off the default branch
 git add <files> && git commit -m "..."            # only the files you touched
-git push -u origin <branch>
+git push -u origin <feature-branch>
 gh pr create --fill                               # PR record + URL, no clicking
 gh pr merge --merge                               # self-merge; use --merge, not --squash
 git checkout <branch> && git pull origin <branch> # fast-forward local default branch
@@ -44,12 +43,10 @@ The full card runbook (Phase 6) uses this same merge step inside the worktree fl
 
 ## Before You Start: Create a Tracker Doc
 
-Before anything else, create a tracker file (`plans/tracker_<branch>.md` or
-`docs/tracker_<branch>.md` — match the project's plans/docs layout) with every step from
-this runbook as a checkbox list. Example:
+Before anything else, create `docs/tracker_<feature-branch>.md` with every step from this runbook as a checkbox list. The app's own agents get one generated from the parsed runbook (`src/main/tracker-doc-service.ts`). Example:
 
 ```markdown
-# Tracker: fix/some-bug
+# Tracker: fix-some-bug
 
 ## Phase 1: Pick Up the Card
 - [ ] Claim the top card with `trello grab`, before anything else
@@ -59,7 +56,6 @@ this runbook as a checkbox list. Example:
 
 ## Phase 2: Research
 - [ ] Read the referenced code
-- [ ] Trace the call chain
 
 ## Phase 3: Design
 - [ ] Settle the approach, get user approval
@@ -67,8 +63,7 @@ this runbook as a checkbox list. Example:
 ...
 ```
 
-Check off each step as you complete it — it's your source of truth for progress if you
-get interrupted or context is lost. Delete the tracker file after the card ships.
+Check off each step as you complete it: it is your source of truth for progress if you get interrupted or context is lost, since nothing in context survives a dead session and a file does. Delete it on the branch before the card ships (Phase 6, "Delete the plan + tracker files").
 
 ---
 
@@ -77,32 +72,15 @@ get interrupted or context is lost. Delete the tracker file after the card ships
 All card work happens in an isolated **git worktree** so multiple agents can work on
 different cards simultaneously without clobbering each other or the root checkout.
 **The root checkout stays on the default branch — never switch it to a feature branch.**
-Worktree location varies by project (`.trees/`, `.claude/worktrees/`, or sibling
-directories) — see the local `CLAUDE.md`.
-
-| Command | What it does |
-|---------|-------------|
-| `git worktree add <dir> -b <branch> <default-branch>` | Create a new worktree + branch |
-| `git worktree list` | Show all active worktrees |
-| `git worktree remove <dir>` | Remove a worktree (clean up) |
-| `git worktree prune` | Clean up stale worktree references |
+In this project the root checkout is `main/`, and each worktree is a sibling directory of it named after its branch: `git worktree add ../<feature-branch> -b <feature-branch> main`. Branch names use a hyphen after the prefix (`feat-<name>`, not `feat/<name>`), so the folder stays flat; the app names its agents' branches the same way (`feat-<slug>`, from `src/shared/branch-name.ts`).
 
 **Key rules:**
+
 - Each worktree gets its own branch; a branch can only be checked out in one worktree at a time.
 - **Gitignored files do NOT exist in a fresh worktree** — recreate whatever the project
   needs before running anything (`.env`, a `.venv` + install, `node_modules` via
   `npm install`, etc.; see the local `CLAUDE.md`'s per-worktree bootstrap).
-- **Slot naming (if the project uses it):** some projects use fixed slot directories
-  `wt1`..`wt8` instead of branch-named folders. Pick the lowest free slot from
-  `git worktree list`; if `git worktree add` fails because the dir exists, another agent
-  grabbed that slot in the same instant — take the next one. Branch names stay descriptive;
-  the slot is only the folder. Projects with per-slot dev-server ports document them locally.
-- **Windows worktree-remove "Permission denied":** `cd` the shell out of the worktree first
-  (the Bash tool's own cwd can't be inside the dir you're deleting), kill any dev server /
-  `python.exe` still running from it, then retry. A freshly-synced `.venv` being scanned by
-  Defender / Search indexer can hold a transient lock — retry after a few seconds.
-  `git worktree remove --force` still unregisters it from git even when the physical folder
-  can't be deleted.
+- **Windows worktree-remove "Permission denied"** means something holds an open handle inside the worktree: the Bash tool's own cwd (`cd` to the repo root first), a dev server or `.venv` python still running from it (kill it), or Defender or the indexer scanning a fresh `.venv` (retry). `git worktree remove --force` and `git branch -d` still work when the folder can't be deleted, so git state ends up clean; clear the leftover folder with `powershell.exe -Command "Remove-Item -LiteralPath '<path>' -Recurse -Force"`, which often needs a second pass.
 
 ---
 
@@ -129,6 +107,13 @@ lock). On the **remote Trello backend** `grab` settles ties with a brief (~10-30
 claim-comment handshake internally — you never run it by hand. For a *specific named* card,
 skip `grab` and move it by hand (step 3 below).
 
+**A `I am doing this now — claim <id>` comment on a card is `grab`'s own bookkeeping, not a
+person's hold.** The winner's copy is never retracted (deleting it would let a competitor
+mid-handshake declare a second win), so it sits on the card forever. On the Trello backend
+`grab` prints the id it posted as `Claim: <id>` — that is how you tell your own claim from a
+rival's. The real claim is simply the card sitting in the in-progress list; a claim comment
+older than a minute settles nothing at all.
+
 **Expect the card `grab` returns to differ from the one you just saw on top — that's
 normal, not a bug.** Between you eyeballing the board and `grab` running, another agent may
 have already claimed that top card, so `grab` atomically handed you the next one down. That
@@ -145,15 +130,16 @@ returned.
    `grab`, move it to the in-progress list now:
    `trello --board <id> card move <card_id> <in-progress-list>`.
 4. **Create the worktree and branch** — off the default branch, with a descriptive prefix:
-   - Bugs: `fix/<short-name>`
-   - Features: `feat/<short-name>`
-   - Refactoring: `refactor/<short-name>`
-   - Docs / plans only: `docs/<short-name>`
+   - Bugs: `fix-<short-name>`
+   - Features: `feat-<short-name>`
+   - Refactoring: `refactor-<short-name>`
+   - Docs / plans only: `docs-<short-name>`
+
    ```
-   git worktree add <dir> -b <branch> <default-branch>
-   cd <dir>
+   git worktree add ../<feature-branch> -b <feature-branch> <branch>
+   cd ../<feature-branch>
    # ... per-worktree bootstrap from the local CLAUDE.md (venv/install/.env) ...
-   git push -u origin <branch>
+   git push -u origin <feature-branch>
    ```
 5. **All subsequent work happens inside the worktree.**
 
@@ -161,19 +147,7 @@ returned.
 
 ## Phase 2: Research
 
-Dig into the problem before proposing solutions. Use `/research` for anything that needs
-external context (SDK quirks, library contracts, API behaviour).
-
-- **Read the referenced code** — cards and plans cite specific files and line numbers; read
-  them, descriptions drift. The architecture map in `docs/ARCHITECTURE.md` is the fastest
-  orientation.
-- **Trace the call chain** — for bugs, how the problematic code gets invoked; for features,
-  the existing system the feature plugs into.
-- **Identify the blast radius** — what else touches this code (imports, callers, and the
-  boundaries / contracts the project's `CLAUDE.md` documents).
-- **Research unknowns** — `/research` for external knowledge.
-- **Summarize findings** — root cause (bugs), design options (features), or risk areas
-  (refactors). Feeds the design phase.
+Dig into the problem before proposing solutions. Cards and plans cite specific files and line numbers, so read the code they point at: descriptions drift, and where a doc and the code disagree the code is right. The local `CLAUDE.md` names the docs worth reading for each area. Use `/research` for anything needing external context (SDK quirks, library contracts, API behaviour).
 
 ---
 
@@ -183,8 +157,6 @@ external context (SDK quirks, library contracts, API behaviour).
   equivalent). Include: **Context** (what the card is about and why it matters), **Design**
   (file-by-file changes, new public API / contracts), **Tests/Verification** (how you'll
   prove it), and **Out of scope** (what you're explicitly *not* doing).
-- **Check for reusable patterns** — look for existing utilities and conventions before
-  inventing new ones. Match the existing style rather than adding a parallel one.
 - **Align with the user** — present the plan, get approval before writing code.
 - **Comment the approach on the card** — once the approach is settled (and before you write any code), post a SHORT TLDR
   comment so the board reflects the plan: `trello --board <id> comment add <card_id> "<tldr>"`.
@@ -195,11 +167,8 @@ external context (SDK quirks, library contracts, API behaviour).
 
 ## Phase 4: Implement
 
-- **Make the changes** per the approved plan. **Follow the project conventions documented in
-  the local `CLAUDE.md`** (language version, style/lint rules, type annotations, data-model
-  conventions, secrets handling, etc.).
-- **Comments**: default to none; add only when the *why* is non-obvious. Don't narrate what
-  the code does; identifiers handle that. Match the surrounding code's density and idiom.
+- **Follow the project conventions documented in the local `CLAUDE.md`** (language version,
+  style/lint rules, type annotations, data-model conventions, secrets handling, etc.).
 - **Document what the change settled, where it belongs.** How a system works goes in the code (a comment that says why) or in the doc for that area under `docs/`; update it in the same commit so it matches the code. `CLAUDE.md` is read on every request by every agent, so it gets a new line only when an agent working on an unrelated task in this repo would get something wrong without it: a command, a rule every change must follow, a place where the code misleads. Nothing about one feature goes there, no file-by-file descriptions, and no history (card ids, dates, what it used to be). If you add a line, look for one it replaces.
 
 ---
@@ -214,10 +183,13 @@ console-error-free browser check).
 - **Run the tests** the project gates on; never let protected suites regress.
 - **Manual smoke** for anything unit tests don't cover (UI, rendering, network, hardware).
   Document the steps in the plan's "Verification" section.
-- **Spot-check the diff** — read it once more for typos, off-by-ones, missing `await`, keys
-  that don't exist, and dead-code residue.
 - **Flag what needs manual testing** — leave the user a note of anything you couldn't fully
   verify.
+- **Close the browser tabs you opened** — the moment the browser/visual check passes,
+  close them (e.g. via claude-in-chrome) and let the empty MCP tab group auto-remove. Do NOT
+  leave them sitting through peer review, the PR, and the card paperwork — they pile up and
+  drown out the user's own Chrome. Close them again after the Phase 6 re-verify. Dev servers
+  and other background processes can stay up until Phase 7 if you will need them again.
 
 > **Cost-gated / external actions:** never auto-run anything that spends money or hits a real
 > external service (paid-API integration tests, live model calls, GPU renders, real sends to
@@ -233,9 +205,8 @@ console-error-free browser check).
    body explains *why* not *what*). Reference the card if useful. Push to the feature branch.
 2. **Peer review** — run `/review` (spawns a fresh agent against the branch diff vs the
    default branch, with no prior context). It catches logic errors, missed edge cases,
-   convention violations, naming issues we've gone blind to. **Fix every finding before
-   proceeding** — even minor ones — unless a fix is a major undertaking, in which case track
-   it as a follow-up card.
+   convention violations, naming issues we've gone blind to. **Act on every finding
+   before proceeding**: fix it now when it is a real defect, or a nit or cosmetic point that is quick and worth having (you hold the context; nobody reads a list of unfixed nits, and a later session would have to reload everything to fix one); otherwise reject it with a one-line reason. Only work that meets the follow-up bar in step 11 (a significant chunk worthy of its own session) becomes a card.
 3. **Pull the default branch into your branch** — `git pull origin <branch>` to pick up
    anything that landed while you worked. Resolve conflicts per the rules below.
 
@@ -244,44 +215,58 @@ console-error-free browser check).
 1. **Default to the incoming (default-branch) version.** If a conflict is in code you didn't
    intentionally change, accept the default branch's side — someone else fixed a bug or added
    a feature; don't silently revert their work.
-2. **Assume incoming changes are important.** Treat every conflict as "the default branch has
-   a critical fix" until you've read the diff and confirmed otherwise. Be very careful about
-   overwriting new code with your version.
-3. **Only keep your side for lines you specifically wrote.** If you and the default branch
-   both changed a function, read both carefully and merge surgically — keep their fix, layer
-   your change on top.
-4. **If the merge is messy, restart from the default branch.** A clean re-apply of your
+
+2. **If the merge is messy, restart from the default branch.** A clean re-apply of your
    change beats a botched merge.
-5. **Re-read the final result.** After resolving, read every conflicted file in full — don't
+
+3. **Re-read the final result.** After resolving, read every conflicted file in full — don't
    just trust the conflict markers.
 
 4. **Re-verify after the merge** — re-run the Phase 5 gate so the merge didn't break anything.
-5. **Return to the root checkout** — `cd` back to the project root (where the default branch
+
+5. **Delete the plan + tracker files, on the branch** — if the card had a `plans/<file>.md`
+   behind it, delete it now and commit the removal on the feature branch: the plans directory
+   is for *open* work only, and it is tracked, so anything still there merges to main. Same
+   for the per-card tracker doc and any handover notes. Leave durable docs (architecture /
+   roadmap files) in place.
+
+6. **Return to the root checkout** — `cd` back to the project root (where the default branch
    is checked out). Remaining steps run from here.
-6. **Open a PR and self-merge** — `gh pr create --fill` then `gh pr merge --merge` (real
+
+7. **Open a PR and self-merge** — `gh pr create --fill` then `gh pr merge --merge` (real
    merge commit, not `--squash`), then `git pull origin <branch>` to fast-forward the root
    checkout. **No approval needed** (unprotected solo repo) — the PR is a record/URL, don't
    wait on a human. (Direct `git merge <branch> && git push` is the fallback if `gh` is
    unavailable.)
-7. **Clean up the worktree and branch** — kill any process still running from the worktree
+
+8. **Clean up the worktree and branch** — kill any process still running from the worktree
    FIRST (it holds the directory lock):
+
    ```
-   git worktree remove <dir>
+   git worktree remove ../<feature-branch>
    git worktree prune
-   git branch -d <branch>
-   git push origin --delete <branch>
+   git branch -d <feature-branch>
+   git push origin --delete <feature-branch>
    ```
-8. **Delete the plan + tracker files** — if the card had a `plans/<file>.md` behind it, delete
-   it now (the plans directory is for *open* work only); delete the per-card tracker doc.
-   Leave durable docs (architecture / roadmap files) in place.
+
 9. **Move the card to Done** — `trello --board <id> card move <card_id> <done-list>`.
+
 10. **Comment on the card** — `trello --board <id> comment add <card_id> "<summary>"`: what
     changed, which files, what it fixes/adds, the commit hash(es), and what needs manual
     testing. **Use real newlines, not `\n` escapes.** Leaves a paper trail for future debugging.
-11. **Create follow-up cards** — if review/implementation/testing surfaced out-of-scope issues
-    (pre-existing bugs, deferred edge cases), add new cards
-    (`trello --board <id> card add "<list>" "<title>" "<desc>"`) referencing the original.
-    Don't let follow-up work disappear into commit messages.
+
+11. **Follow-up cards — high bar, finish it here by default.** If implementation, review, or
+    testing surfaced extra work, the default is to just do it *in this session*: you already
+    hold the context, and a fresh session burns a lot of tokens re-acquainting itself before
+    it can even start. Review findings, adjacent small fixes, doc updates, and edge cases you
+    already understand are part of doing the card fully — not card material. File a follow-up
+    card ONLY for work that is a significant chunk in its own right: worthy of its own session,
+    needing its own investigation rather than the learnings this session already has. When one
+    genuinely clears that bar, add it
+    (`trello --board <id> card add "<list>" "<title>" "<desc>"`) referencing the original —
+    don't let *that* work disappear into commit messages. But never use a card to park a loose
+    end you could close out now; that's shipping half a job.
+
 12. **Write an overview for the user** — the closing handoff: what changed (the user-facing
     behaviour delta, not a file dump), which files were touched, anything still needing manual
     testing or follow-up, and the commit hash(es) / merged branch. This is how the user picks
@@ -291,9 +276,9 @@ console-error-free browser check).
 
 ## Phase 7: Clean up
 
-Stop any dev servers / app instances / background processes you started, and close any
-browser tabs you opened for verification (e.g. via claude-in-chrome) — close the tab(s) and
-let the empty MCP tab group auto-remove. :)
+Stop any dev servers / app instances / background processes you started (the ones you kept
+alive past Phase 5). Browser tabs should already be closed back in Phase 5 — if any are
+still open, close them now and let the empty MCP tab group auto-remove. :)
 
 ---
 

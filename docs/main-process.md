@@ -5,19 +5,19 @@
 Wraps the Agent SDK's `query()` into an EventEmitter-based service. One `CliDriver` instance per agent session. Key design:
 
 - **Permission pause/resume:** `canUseTool` callback creates a deferred Promise that blocks the SDK generator until `respondToPermission()` is called. This bridges the async callback to the Electron IPC/UI flow. The orchestration loop passes `settingSources: ['user', 'project', 'local']` so the SDK loads permission rules from `~/.claude/settings.json`, `.claude/settings.json`, and `.claude/settings.local.json` — tools already allowed by those settings are auto-approved without hitting the UI dialog. Including `'project'` also loads CLAUDE.md project instructions into agent sessions.
-- **Smart auto-approval:** The `canUseTool` callback respects `CliSessionOptions.approvalMode`: `'always'` auto-approves all requests, `'smart'` calls the smart approval evaluator (LLM-based) and auto-approves on `'yes'`, emits a `security:alert` event on `'no'` (halts the agent and shows a red security alert dialog with the LLM's explanation), falls through to manual permission dialog on `'maybe'`/error, `'never'` (default) always shows the UI dialog. Auto-approved decisions emit styled `stream:text` messages for terminal visibility.
+- **Smart auto-approval:** The `canUseTool` callback respects `CliSessionOptions.approvalMode`: `'always'` auto-approves all requests, `'smart'` calls the smart approval evaluator (LLM-based) and auto-approves on `'yes'`, emits a `security:alert` event on `'no'` (halts the agent and shows a red security alert dialog with the LLM's explanation), falls through to manual permission dialog on `'maybe'`/error, `'never'` (default) always shows the UI dialog. Auto-approved decisions emit `approval:status` events (`auto-approved` / `smart-approved`) so the terminal can show them.
 - **Security alerts:** On smart approval `'no'` decisions, the driver creates a deferred promise (same pattern as permissions), emits `security:alert` with the `SecurityAlertRequest` (includes the LLM's explanation), and blocks until `respondToSecurityAlert()` is called. The response is either `'override'` (allows the tool call) or `'dismiss'` (denies and stops the agent).
-- **AskUserQuestion:** Detected as `tool_use` blocks with `name === 'AskUserQuestion'` in `SDKAssistantMessage`. Response sent via `query.streamInput()`.
+- **AskUserQuestion:** Real and structured questions are intercepted in `canUseTool`: the driver emits `user:question` and blocks on a deferred promise that `respondToUserQuestion()` resolves with the answers. `STEP_DONE: ` questions are auto-approved in `canUseTool`, picked up from the `tool_use` block in the assistant message, and answered through `query.streamInput()`.
 - **Session resumption:** Pass a previous `sessionId` to `CliSessionOptions` to resume a conversation.
 - **Streaming output:** `includePartialMessages: true` is required in the SDK query options to receive `stream_event` messages (typed as `SDKPartialAssistantMessage`). Without it, only full `assistant` messages are yielded and the terminal stays blank.
-- **Claude CLI resolution:** The SDK's built-in `cli.js` path resolution can fail in Electron contexts. The driver explicitly resolves the system `claude` binary via `where`/`which` at module load and passes it as `pathToClaudeCodeExecutable`.
+- **Claude CLI resolution:** The SDK's built-in `cli.js` path resolution can fail in Electron contexts. The driver explicitly resolves the system `claude` binary via `where`/`which` at module load and passes it as `pathToClaudeCodeExecutable`. The `claudeCliPath` config field is only validated by Settings; the driver does not use it.
 - **Newline handling:** A `\n` is emitted before each `content_block_start` (text type) so successive text segments separated by tool calls don't run together in the terminal.
 - **Tool events:** `tool_progress` SDK messages emit `tool:activity` (tool name + elapsed seconds). `tool_use_summary` SDK messages emit `tool:summary` (summary text). Tool use blocks in `assistant` messages emit `tool:start` (tool name + input summary via `summarizeToolInput()`). These events are forwarded through the IPC `CliEvent` union to the renderer.
 - **Shared types:** `src/shared/cli-driver.ts` defines all event/state types for use across main process and renderer.
 
 ## Trello Service (`src/main/trello-service.ts`)
 
-Stateless exported functions for Trello REST API operations. Uses native `fetch()` with 10-second timeouts. Read functions degrade gracefully (return empty arrays on failure, never throw). Mutation functions (`moveCard`, `addComment`) retry up to 3 times with exponential backoff (1s, 2s delays) on network errors and 5xx server errors; 4xx client errors are not retried.
+Stateless exported functions for Trello REST API operations. Uses native `fetch()` with 10-second timeouts. Read functions degrade gracefully (return empty arrays on failure, never throw). Mutation functions (`moveCard`, `addComment`) retry up to 2 times (3 attempts in all) with exponential backoff (1s, 2s delays) on network errors and 5xx server errors; 4xx client errors are not retried.
 
 - **`getListsForBoard(boardId, creds)`** — Fetches all open lists for a board.
 - **`getListIdByName(boardId, listName, creds)`** — Resolves a list name to its ID (case-insensitive). Retained for potential external use but no longer called by the orchestrator (list IDs are stored directly in config).
@@ -55,7 +55,7 @@ AI-powered alternative to the regex runbook parser. Uses the Agent SDK's `query(
 
 LLM-powered permission evaluator. Uses the Agent SDK's `query()` (same pattern as the smart runbook parser) with `maxTurns: 1`, no tools, and a safety-focused system prompt.
 
-- **`evaluatePermission(ctx)`** — Takes tool name, input, worktree path, and current step title. Returns an `EvaluationResult` with `decision` (`'yes'`/`'no'`/`'maybe'`) and optional `explanation` (present on `'no'` decisions — the LLM's reasoning for why the operation is dangerous). 15-second timeout. Returns `{ decision: 'maybe' }` on any error (safe fallback to manual review).
+- **`evaluatePermission(ctx)`** — Takes tool name, input, worktree path, and current step title. Returns an `EvaluationResult` with `decision` (`'yes'`/`'no'`/`'maybe'`) and optional `explanation` (present on `'no'` decisions — the LLM's reasoning for why the operation is dangerous). Known read-only tools (`SAFE_TOOLS`: Read, Glob, Grep, LS, LSP, TaskGet, TaskList, TodoRead) return `'yes'` without an LLM call. 15-second timeout. Returns `{ decision: 'maybe' }` on any error (safe fallback to manual review).
 - **System prompt:** Rules covering read-only ops (safe), in-worktree edits (safe), build/test commands (safe), destructive ops (unsafe), out-of-bounds writes (unsafe), shell redirects (unsafe), special-source overwrites (unsafe), shell obfuscation techniques (unsafe). Includes anti-prompt-injection instruction to ignore embedded comments/instructions. On `'no'` decisions, the LLM also provides an `explanation` field.
 - **Integration:** Called by `CliDriver.createCanUseToolCallback()` when `approvalMode === 'smart'`. Only invoked for tools that the SDK's `settingSources` didn't already auto-approve. On `'no'` decisions, the driver emits a `security:alert` event (halting the agent) instead of falling through to the manual permission dialog. On `'maybe'`, the normal permission dialog is shown.
 
@@ -74,13 +74,13 @@ Content-hash cache for parsed runbooks. Stateless exported functions (same patte
 - **`getCachedRunbook(markdown, parserType)`** — Returns cached `Runbook` if the content hash matches, `null` on miss.
 - **`cacheRunbook(markdown, parserType, runbook)`** — Stores a parsed runbook. Fire-and-forget safe.
 - **Cache key:** SHA-256 of `parserType:markdown`. Same content with different parser types produces different cache entries.
-- **Integration:** Called by `resolveRunbook()` in `ipc-handlers.ts` before and after parsing.
+- **Integration:** Called by `resolveRunbook()` in `ipc-handlers.ts` before and after parsing. A regex-fallback result from a failed smart parse is not cached, so the smart parser is retried next time.
 
 ## Block Persistence Service (`src/main/block-persistence-service.ts`)
 
 Persists CLI event payloads to JSONL files so agent terminal output survives app restarts. Stateless exported functions (same pattern as logging-service). Stored at `app.getPath('userData')/blocks/<agentId>.jsonl`.
 
-- **`appendBlockEvent(agentId, payload)`** — Appends a `CliEventPayload` as a JSON line. Only persists renderable event types (`stream:text`, `step:banner`, `tool:start`, `tool:summary`, `tool:result`, `approval:status`, `session:result`, `error`, `assistant:message`, `orchestrator:inject`). Skips `tool:activity` (high-frequency, low-value for replay) and non-renderable events (`state:changed`, `permission:request`, etc.). Fire-and-forget safe.
+- **`appendBlockEvent(agentId, payload)`** — Appends a `CliEventPayload` as a JSON line. Only persists renderable event types (`stream:text`, `step:banner`, `tool:start`, `tool:summary`, `tool:result`, `approval:status`, `session:result`, `error`, `assistant:message`, `orchestrator:inject`). Skips `tool:activity` (high-frequency, low-value for replay) and non-renderable events (`state:changed`, `permission:request`, etc.). When a file passes 5 MB, the oldest half of its events is dropped. Fire-and-forget safe.
 - **`readBlockEvents(agentId)`** — Reads and parses all persisted events. Returns empty array on missing/unreadable file.
 - **`removeBlockEvents(agentId)`** — Deletes the events file. Called on agent dismiss/destroy and stale agent cleanup.
 - **Integration:** The orchestration loop calls `appendBlockEvent()` alongside every `webContents.send('cli:event', ...)` — in `wireDriverToRenderer()`, `emitStepBanner()`, `emitOrchestratorInject()`, and `sendDirectPrompt()`. On app startup, the renderer calls `readBlockEvents()` via IPC for each restored agent, then replays events through `message-stream-service.replayEvents()` to rebuild blocks.
@@ -119,8 +119,9 @@ Central registry for all active agents. Ties together the Trello card, git workt
 - **`getRunbook(agentId)`** — Exposes the runbook for the orchestration loop to look up steps.
 - **`setSessionId(agentId, sessionId)`** — Links/unlinks a CLI session to an agent.
 - **`setStepSummary(agentId, phaseIndex, stepIndex, summary)`** — Sets a summary on a completed step record. Called by the orchestration loop.
-- **`setPendingHumanInteraction(agentId, interaction)`** — Sets or clears the pending human interaction. Called by the orchestration loop.
-- **Event forwarding:** State machine events are re-emitted as agent-level events (`agent:created`, `agent:state-changed`, `agent:step-advanced`, `agent:step-completed`, `agent:phase-completed`, `agent:error`, `agent:done`, `agent:destroyed`). Step completions also record history entries.
+- **`setPendingHumanInteraction(agentId, interaction)`** — Sets or clears the pending human interaction and emits `agent:interaction-changed`. Called by the orchestration loop.
+- **`setApprovalModeOverride(agentId, mode)`** / **`getApprovalModeOverride(agentId)`** — Per-agent approval mode override (`null` means use the global mode).
+- **Event forwarding:** State machine events are re-emitted as agent-level events (`agent:created`, `agent:state-changed`, `agent:step-advanced`, `agent:step-completed`, `agent:phase-completed`, `agent:error`, `agent:done`, `agent:destroyed`), plus `agent:step-summary` and `agent:interaction-changed` from the setters above. Step completions also record history entries.
 - **Shared types:** `src/shared/agent-manager.ts` defines `CardInfo`, `AgentSnapshot`, and `AgentManagerEvents`.
 
 ## Agent Persistence Service (`src/main/agent-persistence-service.ts`)
@@ -129,7 +130,7 @@ Persists agent state to `app.getPath('userData')/agents.json` so agents survive 
 
 - **`loadPersistedAgents()`** — Reads and parses the agents file. Returns `null` on missing file, corrupt JSON, or version mismatch.
 - **`savePersistedAgents(store)`** — Writes the full store as pretty-printed JSON.
-- **`saveAgent(agent)`** — Upserts a single agent (read-modify-write; safe in single-threaded main process).
+- **`saveAgent(agent)`** — Upserts a single agent (read-modify-write, serialized through an internal write queue).
 - **`removePersistedAgent(agentId)`** — Removes an agent entry from the store.
 - **`reconcileAgents(store)`** — On startup, checks each persisted agent's worktree. Missing worktree → stale. Was mid-run → interrupted (sets `interruptedAt`). Otherwise → restored.
 - **State machine restore:** `AgentStateMachine.restore(runbook, data)` reconstructs a machine from persisted `StateMachineRestoreData` without emitting events. The runbook is persisted alongside each agent.
@@ -163,10 +164,12 @@ Per-agent structured logging to JSONL files. Stateless exported functions (same 
 
 Manages active CliDriver instances and bridges their events to the renderer. One registry for the app.
 
+Used by the `cli:start` IPC handler for standalone sessions; orchestrated agents bypass it (the orchestration loop wires its own drivers).
+
 - **`createSession(options)`** — Creates a CliDriver, wires event forwarding, starts the session. Returns a UUID session ID immediately; the session runs async.
 - **`getSession(sessionId)`** — Retrieves a CliDriver by ID (for responding to permissions/questions).
 - **`abortAllSessions()`** — Aborts all active sessions (called on app quit).
-- **Event forwarding:** All CliDriver events are pushed to the renderer via `webContents.send('cli:event', payload)`. Payload shape: `{ sessionId, event: CliEvent }` (discriminated union).
+- **Event forwarding:** CliDriver events except `security:alert` and `approval:status` are pushed to the renderer via `webContents.send('cli:event', payload)`. Payload shape: `{ sessionId, event: CliEvent }` (discriminated union).
 - Sessions auto-remove from the registry on completion or error.
 
 ## Orchestration Loop (`src/main/orchestration-loop.ts`)
@@ -178,14 +181,16 @@ Central controller that drives agents through runbook steps. One async loop per 
 - **`stopAgent(agentId)`** — Removes from queue (if queued) or aborts the active CLI session (if running). Triggers dequeue.
 - **`respondToPermission(agentId, response)`** — Unblocks the CliDriver's pending permission and resumes the state machine from waiting_for_human.
 - **`respondToQuestion(agentId, response)`** — Unblocks the CliDriver's pending question and resumes the state machine.
+- **`respondToSecurityAlert(agentId, response)`** — `'override'` lets the tool call through and resumes the agent; `'dismiss'` stops the agent via `stopAgent()`.
+- **`setApprovalMode(mode)`** — Sets the global approval mode. **`setAgentApprovalMode(agentId, mode)`** / **`getAgentApprovalMode(agentId)`** — Set or read an agent's effective mode (its override, else the global one).
 - **`isRunning(agentId)`** — Returns true if the agent is running OR queued.
 - **`isQueued(agentId)`** — Returns true only if the agent is waiting in the queue.
 - **`getConcurrencyStatus()`** — Returns `{ running, queued, max }` snapshot for the UI.
 - **`setMaxConcurrentAgents(max)`** — Live-updates the limit. Does not kill running agents; dequeues if the new limit is higher.
 - **`abortAll()`** — Clears the queue and aborts all running agents. Called on app quit.
-- **Step execution:** Each step creates a fresh CliDriver, generates a prompt via `generateStepPrompt()`, runs the session, extracts a summary from the last assistant message, calls `advanceStep()` (which auto-transitions phases), then sets the summary. The CLI session's `cwd` is set to `config.targetRepoPath` (the project root) so the SDK finds `.claude/settings.*` for permission rules — the worktree path is communicated to the agent via the step prompt.
+- **Step execution:** `runContinuousSession()` creates one CliDriver for the whole run. On `STEP_DONE: <summary>`, `handleStepDone()` calls `completeStep()` (advances the state machine, which auto-transitions phases, and records the summary) and sends the next step's prompt, built by `generateStepPrompt()`. The CLI session's `cwd` is set to `config.targetRepoPath` (the project root) so the SDK finds `.claude/settings.*` for permission rules — the worktree path is communicated to the agent via the step prompt.
 - **Continuous session (spike #010):** All steps run in a single `query()` call — no `--resume` between steps. Non-final steps signal completion via `AskUserQuestion("STEP_DONE: <summary>")`. The orchestrator detects the `STEP_DONE:` prefix, advances the state machine, and auto-responds with the next step's prompt via `streamInput()`. The final step ends naturally (no `AskUserQuestion`). Real human questions (no prefix) still show the UI dialog. On restart after stop/error, one `resume` reconnects to the prior session.
-- **Permission/question flow:** CliDriver blocks internally (deferred promise). The loop sets `waiting_for_human` on the state machine and stores the pending interaction. When the user responds via IPC, the driver unblocks and the session continues. The `runStep()` Promise stays pending during pauses — no polling needed.
+- **Permission/question flow:** CliDriver blocks internally (deferred promise). The loop sets `waiting_for_human` on the state machine and stores the pending interaction. When the user responds via IPC, the driver unblocks and the session continues. The `runContinuousSession()` Promise stays pending during pauses — no polling needed.
 - **Error recovery:** When an agent errors and is restarted, `resumeFromError()` preserves the phase/step position so the agent resumes from the failed step, not the beginning of the phase.
 - **Stuck-agent watchdog:** A periodic check (every 60s) detects agents with no CLI activity for the configured timeout (`stuckAgentTimeoutMinutes`, default 10). Emits `agent:stuck` event. Paused during `waiting_for_human` state. Activity resets on any `stream:text`, `assistant:message`, or `session:init` event.
 - **Events:** Emits `agent:running`, `agent:queued`, `agent:dequeued`, `agent:completed`, `agent:errored`, `agent:stopped`, `agent:stuck`.
@@ -193,4 +198,4 @@ Central controller that drives agents through runbook steps. One async loop per 
 - **Shared types:** `src/shared/orchestration-loop.ts` defines `OrchestrationLoopEvents` and `ConcurrencyStatus`.
 - **Direct prompt:** `sendDirectPrompt(agentId, prompt)` lets the user bypass runbook execution and send an arbitrary prompt to an agent. If the agent is currently running a step, it is stopped first. The prompt is sent as a standalone CLI session using the agent's existing SDK session ID (preserving conversation context). After completion, the agent stays in its current phase state — Resume continues the runbook. The new session ID is captured so future steps resume the same conversation. Output is wired to the renderer via the same `orchestration-<agentId>` channel. STEP_DONE signals are handled via the shared `handleStepDone()` method so the agent can continue the runbook seamlessly during a direct prompt.
 - **Shared STEP_DONE handling:** `handleStepDone(entry, request, driver, agentLoopStartedAt)` is used by both `runContinuousSession` and `sendDirectPrompt` to detect `AskUserQuestion("STEP_DONE: ...")`, advance the state machine, and auto-respond with the next step prompt. Returns `true` if the question was handled, `false` if it's a real human question.
-- **IPC channels:** `orchestration:start`, `orchestration:stop`, `orchestration:respondPermission`, `orchestration:respondQuestion`, `orchestration:isRunning`, `orchestration:getConcurrencyStatus`, `orchestration:sendDirectPrompt`.
+- **IPC channels:** `orchestration:start`, `orchestration:stop`, `orchestration:respondPermission`, `orchestration:respondQuestion`, `orchestration:respondSecurityAlert`, `orchestration:isRunning`, `orchestration:getConcurrencyStatus`, `orchestration:setAgentApproval`, `orchestration:getAgentApproval`, `orchestration:sendDirectPrompt`.

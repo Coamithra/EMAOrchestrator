@@ -49,7 +49,7 @@ interface RunningAgent {
  *
  * One async loop per agent runs concurrently. Permissions and questions
  * pause the CliDriver internally (via deferred promises) — the loop's
- * runStep() Promise stays pending until the step completes.
+ * runContinuousSession() Promise stays pending through those pauses.
  */
 export class OrchestrationLoop extends TypedEventEmitter<OrchestrationLoopEvents> {
   private readonly running = new Map<string, RunningAgent>()
@@ -829,7 +829,7 @@ export class OrchestrationLoop extends TypedEventEmitter<OrchestrationLoopEvents
         entry.stuckNotified = false
       }
 
-      // --- Event wiring (same as runStep) ---
+      // --- Event wiring ---
 
       driver.on('session:init', (info) => {
         entry.sdkSessionId = info.sessionId
