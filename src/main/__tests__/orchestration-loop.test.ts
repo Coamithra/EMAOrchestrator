@@ -613,7 +613,7 @@ describe('OrchestrationLoop', () => {
       // Make session hang
       mockStartSession.mockImplementation(() => new Promise(() => {}))
 
-      // Wait for the async loop to reach runStep (driver created) before stopping
+      // Wait for the async loop to reach runContinuousSession (driver created) before stopping
       const running = new Promise<void>((resolve) => {
         loop.on('agent:running', () => resolve())
       })
@@ -650,7 +650,7 @@ describe('OrchestrationLoop', () => {
 
       mockStartSession.mockImplementation(() => new Promise(() => {}))
 
-      // Wait for the async loop to reach runStep (driver created) before aborting
+      // Wait for the async loop to reach runContinuousSession (driver created) before aborting
       const running = new Promise<void>((resolve) => {
         loop.on('agent:running', () => resolve())
       })

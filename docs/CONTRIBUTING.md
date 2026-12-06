@@ -1,6 +1,6 @@
 # Contributing: Tackling a Trello Card
 
-The generic, project-agnostic runbook for picking up and shipping a Trello card.
+This project's copy of the generic runbook for picking up and shipping a Trello card, with its tracker doc and worktree layout filled in.
 **It applies only when the project actually has a Trello board and a GitHub repo** —
 check the project's local `CLAUDE.md` for the specifics: board id, default branch
 (`main` vs `master`), Trello backend (remote `trello` vs `--backend local`), list
@@ -10,6 +10,7 @@ local `CLAUDE.md` shows no board / no repo, this runbook doesn't apply.
 Throughout, substitute the project's specifics from its `CLAUDE.md`:
 
 - `<branch>` → the project's default branch (`main` or `master`).
+- `<feature-branch>` → the card's own branch (`feat-<short-name>` etc., see Phase 1).
 - `trello ...` → add `--backend local` if the board is on the local backend.
 - `--board <id>` → the project's board id.
 - list names (`To Do` / `Doing` / `Done`) → the project's actual columns.
@@ -22,9 +23,9 @@ Not every change is a Trello card. For a quick fix or doc tweak that doesn't war
 the full runbook below, the default ship flow is **PR + auto self-merge**:
 
 ```
-git checkout -b <prefix>-<short-name>             # off the default branch
+git checkout -b <feature-branch>                  # off the default branch
 git add <files> && git commit -m "..."            # only the files you touched
-git push -u origin <branch>
+git push -u origin <feature-branch>
 gh pr create --fill                               # PR record + URL, no clicking
 gh pr merge --merge                               # self-merge; use --merge, not --squash
 git checkout <branch> && git pull origin <branch> # fast-forward local default branch
@@ -42,7 +43,7 @@ The full card runbook (Phase 6) uses this same merge step inside the worktree fl
 
 ## Before You Start: Create a Tracker Doc
 
-Before anything else, create `docs/tracker_<branch>.md` with every step from this runbook as a checkbox list. The app's own agents get one generated from the parsed runbook (`src/main/tracker-doc-service.ts`). Example:
+Before anything else, create `docs/tracker_<feature-branch>.md` with every step from this runbook as a checkbox list. The app's own agents get one generated from the parsed runbook (`src/main/tracker-doc-service.ts`). Example:
 
 ```markdown
 # Tracker: fix-some-bug
@@ -62,7 +63,7 @@ Before anything else, create `docs/tracker_<branch>.md` with every step from thi
 ...
 ```
 
-Check off each step as you complete it: it is your source of truth for progress if you get interrupted or context is lost, since nothing in context survives a dead session and a file does. Delete it on the branch before the card ships (Phase 6, step 5).
+Check off each step as you complete it: it is your source of truth for progress if you get interrupted or context is lost, since nothing in context survives a dead session and a file does. Delete it on the branch before the card ships (Phase 6, "Delete the plan + tracker files").
 
 ---
 
@@ -71,7 +72,7 @@ Check off each step as you complete it: it is your source of truth for progress 
 All card work happens in an isolated **git worktree** so multiple agents can work on
 different cards simultaneously without clobbering each other or the root checkout.
 **The root checkout stays on the default branch — never switch it to a feature branch.**
-In this project the root checkout is `main/`, and each worktree is a sibling directory of it named after its branch: `git worktree add ../<branch> -b <branch> main`. Branch names use a hyphen after the prefix (`feat-<name>`, not `feat/<name>`), so the folder stays flat; the app names its agents' branches the same way (`feat-<slug>`, from `src/shared/branch-name.ts`).
+In this project the root checkout is `main/`, and each worktree is a sibling directory of it named after its branch: `git worktree add ../<feature-branch> -b <feature-branch> main`. Branch names use a hyphen after the prefix (`feat-<name>`, not `feat/<name>`), so the folder stays flat; the app names its agents' branches the same way (`feat-<slug>`, from `src/shared/branch-name.ts`).
 
 **Key rules:**
 
@@ -135,10 +136,10 @@ returned.
    - Docs / plans only: `docs-<short-name>`
 
    ```
-   git worktree add ../<branch> -b <branch> <default-branch>
-   cd ../<branch>
+   git worktree add ../<feature-branch> -b <feature-branch> <branch>
+   cd ../<feature-branch>
    # ... per-worktree bootstrap from the local CLAUDE.md (venv/install/.env) ...
-   git push -u origin <branch>
+   git push -u origin <feature-branch>
    ```
 5. **All subsequent work happens inside the worktree.**
 
@@ -242,10 +243,10 @@ console-error-free browser check).
    FIRST (it holds the directory lock):
 
    ```
-   git worktree remove ../<branch>
+   git worktree remove ../<feature-branch>
    git worktree prune
-   git branch -d <branch>
-   git push origin --delete <branch>
+   git branch -d <feature-branch>
+   git push origin --delete <feature-branch>
    ```
 
 9. **Move the card to Done** — `trello --board <id> card move <card_id> <done-list>`.
